@@ -64,27 +64,35 @@ it is libsatp521d1's BIP 327 MuSig2, so a roster's aggregate key equals
 ## Pure-Rust backend (feature `pure`)
 
 `satp521d1::pure` is a second implementation of keys, Schnorr signatures,
-key tweaks and ECDH written in Rust alone (`#![forbid(unsafe_code)]`,
-SHA-256 and SHA-512 from `sha2`): `SecretKey`, `PublicKey` (66-byte
-compressed keys), `Keypair` and the crate's `Signature`, with the same
-`negate`, `add_tweak`, `mul_tweak` and `combine` as the C-backed types, and
-`pure::ecdh::SharedSecret`. MuSig2 and uncompressed keys stay C-only. It is
-off by default:
+key tweaks, ECDH and MuSig2 written in Rust alone
+(`#![forbid(unsafe_code)]`, SHA-256 and SHA-512 from `sha2`): `SecretKey`,
+`PublicKey` (66-byte compressed keys), `Keypair` and the crate's
+`Signature`, with the same `negate`, `add_tweak`, `mul_tweak` and `combine`
+as the C-backed types, `pure::ecdh::SharedSecret`, and `pure::musig` with
+the same types and methods as `musig`. Only uncompressed keys stay C-only.
+It is off by default:
 
 ```toml
 satp521d1 = { version = "0.1", features = ["pure"] }
 ```
 
-It gives the same keys, signatures, tweaked keys and shared secrets as the C
-backend, and accepts and rejects the same signatures and tweaks;
+It gives the same keys, signatures, tweaked keys, shared secrets and MuSig2
+aggregate keys, nonces and partial signatures as the C backend, and accepts
+and rejects the same signatures, tweaks and encodings;
 `satp521d1/tests/pure.rs` checks the BIP vectors, thousands of random keys,
 messages and signature mutations, every tweak function on random and edge
 tweaks (0, 1, n − 1, n and above, tweaks that give a zero key or infinity)
 and ECDH on random pairs against the C, and the field, scalar and half-GCD
-arithmetic against big integers. Verification uses the same 2D (half-GCD)
+arithmetic against big integers. `satp521d1/tests/pure_musig.rs` runs
+MuSig2 sessions of one to five signers (with repeated keys and tweaks) in
+both backends from the same `session_secrand`, compares every
+intermediate byte for byte, mixes pure and C signers in one session, and
+compares partial verification, nonce aggregation to infinity and the
+parsing of random encodings. Schnorr verification uses the same 2D (half-GCD)
 method as the C, with the full-width check as fallback.
 
-Key derivation, signing, secret-key tweaks and ECDH are constant time by
+Key derivation, signing, secret-key tweaks, ECDH, MuSig2 nonce generation
+and partial signing are constant time by
 construction: signed fixed-window multiplications (of G from fixed tables;
 of the peer's key for ECDH from a per-call table of its first 16 multiples)
 whose every table entry is read for every digit, selected with masks, and
@@ -95,7 +103,9 @@ variable time; they only see public data. The first call builds tables of
 multiples of G (about 0.7 MB) once per process.
 
 Secrets are overwritten with zeros (through `zeroize`) once used, on error
-paths too: secret keys and scalars, signing nonces, the digit recoding,
+paths too: secret keys and scalars, signing nonces, MuSig2 secret nonces
+(held on the heap, so moving one leaves no copy, and wiped by
+`partial_sign` before it checks anything), the digit recoding,
 selected table entries, accumulator and projective result of the
 constant-time multiplications, the powers computed while inverting their Z,
 and the hash states and digests that took in a secret (`sha2` is built with

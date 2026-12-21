@@ -79,6 +79,7 @@ fn satp521d1(c: &mut Criterion) {
 
 fn satp521d1_pure(c: &mut Criterion) {
     use satp521d1::Signature;
+    use satp521d1::pure::musig::{AggregatedNonce, KeyAggCache, Session};
     use satp521d1::pure::{Keypair, PublicKey, SecretKey};
 
     let sk = SecretKey::from_bytes(&KEY_A).unwrap();
@@ -117,7 +118,23 @@ fn satp521d1_pure(c: &mut Criterion) {
                 .unwrap()
         })
     });
-    let other_pk = SecretKey::from_bytes(&KEY_B).unwrap().public_key();
+    let other = Keypair::from_secret_key(&SecretKey::from_bytes(&KEY_B).unwrap());
+    let cache = KeyAggCache::new(&[pk, other.public_key()]).unwrap();
+    let agg_pk = cache.agg_pk();
+    c.bench_function("musig2/two-party-round/satp521d1-pure", |b| {
+        b.iter(|| {
+            let (sa, pa) = cache.nonce_gen(&kp, Some(&MSG)).unwrap();
+            let (sb, pb) = cache.nonce_gen(&other, Some(&MSG)).unwrap();
+            let session =
+                Session::new(&cache, &AggregatedNonce::new(&[&pa, &pb]).unwrap(), &MSG).unwrap();
+            let a = session.partial_sign(&cache, sa, &kp).unwrap();
+            let b = session.partial_sign(&cache, sb, &other).unwrap();
+            let sig = session.aggregate(&[&a, &b]).unwrap();
+            agg_pk.verify(&MSG, &sig).unwrap();
+            sig
+        })
+    });
+    let other_pk = other.public_key();
     c.bench_function("ecdh/satp521d1-pure", |b| {
         b.iter(|| satp521d1::pure::ecdh::SharedSecret::new(black_box(&other_pk), &sk).unwrap())
     });
