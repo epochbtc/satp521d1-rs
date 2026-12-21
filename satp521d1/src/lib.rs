@@ -93,13 +93,14 @@ fn ctx() -> *const ffi::satp521d1_context {
         // SAFETY: valid flags; the result is checked for NULL.
         let ctx = unsafe { ffi::satp521d1_context_create(ffi::SATP521D1_CONTEXT_NONE) };
         assert!(!ctx.is_null(), "satp521d1_context_create failed");
+        // Blinding protects signing and key generation against side
+        // channels, so refuse to run without it rather than degrade silently.
         let mut seed = [0u8; 32];
-        if getrandom::fill(&mut seed).is_ok() {
-            // SAFETY: ctx is a valid, non-static context; seed is 32 bytes.
-            let ok = unsafe { ffi::satp521d1_context_randomize(ctx, seed.as_ptr()) };
-            assert_eq!(ok, 1, "satp521d1_context_randomize failed");
-        }
+        getrandom::fill(&mut seed).expect("OS randomness is needed to blind the satp521d1 context");
+        // SAFETY: ctx is a valid, non-static context; seed is 32 bytes.
+        let ok = unsafe { ffi::satp521d1_context_randomize(ctx, seed.as_ptr()) };
         seed.zeroize();
+        assert_eq!(ok, 1, "satp521d1_context_randomize failed");
         Context(ctx)
     })
     .0
@@ -241,7 +242,7 @@ impl PublicKey {
         let mut out = [0u8; PUBLIC_KEY_LEN];
         let mut len = out.len();
         // SAFETY: 66-byte output buffer with its length.
-        unsafe {
+        let ok = unsafe {
             ffi::satp521d1_ec_pubkey_serialize(
                 ctx(),
                 out.as_mut_ptr(),
@@ -250,7 +251,7 @@ impl PublicKey {
                 ffi::SATP521D1_EC_COMPRESSED,
             )
         };
-        debug_assert_eq!(len, PUBLIC_KEY_LEN);
+        assert!(ok == 1 && len == PUBLIC_KEY_LEN, "serializing a parsed key");
         out
     }
 
@@ -259,7 +260,7 @@ impl PublicKey {
         let mut out = [0u8; UNCOMPRESSED_PUBLIC_KEY_LEN];
         let mut len = out.len();
         // SAFETY: 133-byte output buffer with its length.
-        unsafe {
+        let ok = unsafe {
             ffi::satp521d1_ec_pubkey_serialize(
                 ctx(),
                 out.as_mut_ptr(),
@@ -268,7 +269,10 @@ impl PublicKey {
                 ffi::SATP521D1_EC_UNCOMPRESSED,
             )
         };
-        debug_assert_eq!(len, UNCOMPRESSED_PUBLIC_KEY_LEN);
+        assert!(
+            ok == 1 && len == UNCOMPRESSED_PUBLIC_KEY_LEN,
+            "serializing a parsed key"
+        );
         out
     }
 

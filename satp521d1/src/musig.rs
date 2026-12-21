@@ -90,14 +90,15 @@ impl KeyAggCache {
         let mut secrand = random::<66>()?;
         let sk = keypair.secret_key();
         let pk = keypair.public_key();
-        let mut sec = ffi::satp521d1_musig_secnonce::new();
+        // Wrapped at once so that Drop zeroes it on every path.
+        let mut sec = SecretNonce(ffi::satp521d1_musig_secnonce::new());
         let mut public = ffi::satp521d1_musig_pubnonce::new();
         // SAFETY: output buffers; a 66-byte random input the call clears; the
         // keypair's secret and public key; optional 32-byte message.
         let ok = unsafe {
             ffi::satp521d1_musig_nonce_gen(
                 ctx(),
-                &mut sec,
+                &mut sec.0,
                 &mut public,
                 secrand.as_mut_ptr(),
                 sk.as_bytes().as_ptr(),
@@ -111,7 +112,7 @@ impl KeyAggCache {
         if ok != 1 {
             return Err(Error::Failed);
         }
-        Ok((SecretNonce(sec), PublicNonce(public)))
+        Ok((sec, PublicNonce(public)))
     }
 }
 
