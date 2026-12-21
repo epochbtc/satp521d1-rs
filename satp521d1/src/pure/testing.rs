@@ -139,3 +139,73 @@ pub fn check_complete_add(p: &[u8; 66], q: &[u8; 66]) {
 pub fn generator() -> [u8; 66] {
     group::G.encode()
 }
+
+/// k·P by the constant-time variable-base path and by the variable-time
+/// path, encoded (all zeros for infinity).
+pub fn mul_ct_both(p: &[u8; 66], k: &[u8; 66]) -> ([u8; 66], [u8; 66]) {
+    let p = Affine::decode(p).expect("p");
+    let k = sc(k);
+    let ct = group::mul_ct(&p, &k);
+    let ct = if ct.z.is_zero_vartime() {
+        [0; 66]
+    } else {
+        ct.to_affine().encode()
+    };
+    let vt = group::ecmult_vartime(&[(p, k)], &Scalar::ZERO)
+        .to_affine()
+        .map_or([0; 66], |a| a.encode());
+    (ct, vt)
+}
+
+/// Checks the complete projective doubling against the Jacobian formulas on
+/// P, on a P with a Z other than 1, and on infinity.
+pub fn check_complete_double(p: &[u8; 66]) {
+    let p = Affine::decode(p).expect("p");
+    let want = group::Jac::from_affine(&p).double().to_affine().unwrap();
+    let pp = group::Proj {
+        x: p.x,
+        y: p.y,
+        z: Fe::ONE,
+    };
+    assert_eq!(pp.double().to_affine().encode(), want.encode());
+    // The same point scaled by λ = 12345: (λX, λY, λZ).
+    let l = Fe::from_u64(12345);
+    let scaled = group::Proj {
+        x: p.x.mul(&l),
+        y: p.y.mul(&l),
+        z: l,
+    };
+    assert_eq!(scaled.double().to_affine().encode(), want.encode());
+    assert!(group::Proj::INF.double().z.is_zero_vartime());
+}
+
+/// Field elements, scalars and points after `zeroize`: every limb, word and
+/// coordinate must read as zero. The inputs are arbitrary non-zero values.
+pub fn zeroized_values(seed: u64) -> Vec<u64> {
+    use zeroize::Zeroize;
+    let limbs: [u64; 9] = core::array::from_fn(|i| seed.wrapping_mul(i as u64 + 3) | 1);
+    let mut fe = Fe(limbs);
+    let mut s = Scalar(limbs);
+    let mut a = Affine {
+        x: Fe(limbs),
+        y: Fe(limbs),
+    };
+    let mut p = group::Proj {
+        x: Fe(limbs),
+        y: Fe(limbs),
+        z: Fe(limbs),
+    };
+    fe.zeroize();
+    s.zeroize();
+    a.zeroize();
+    p.zeroize();
+    let mut out = Vec::new();
+    out.extend(fe.0);
+    out.extend(s.0);
+    out.extend(a.x.0);
+    out.extend(a.y.0);
+    out.extend(p.x.0);
+    out.extend(p.y.0);
+    out.extend(p.z.0);
+    out
+}

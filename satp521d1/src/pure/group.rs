@@ -5,14 +5,16 @@
 //!   for verification. Its formulas branch on their inputs (variable time)
 //!   and handle every exceptional case exactly.
 //! * `Proj`: projective coordinates (x = X/Z, y = Y/Z) for the constant-time
-//!   fixed-base multiplication, with the complete mixed addition of Renes,
-//!   Costello and Batina (Eurocrypt 2016, algorithm 5, a = −3), which has no
-//!   exceptional cases and so no branches.
+//!   multiplications (fixed base G, and a variable base for ECDH), with the
+//!   complete mixed addition and doubling of Renes, Costello and Batina
+//!   (Eurocrypt 2016, algorithms 5 and 6, a = −3), which have no exceptional
+//!   cases and so no branches.
 
 use super::ct;
 use super::field::{Fe, batch_invert};
 use super::scalar::{SPLIT, Scalar, bits_of};
 use std::sync::OnceLock;
+use zeroize::Zeroize;
 
 /// The curve constant b.
 pub const B: u32 = 167884;
@@ -45,6 +47,13 @@ pub fn curve_rhs(x: &Fe) -> Fe {
 pub struct Affine {
     pub x: Fe,
     pub y: Fe,
+}
+
+impl Zeroize for Affine {
+    fn zeroize(&mut self) {
+        self.x.zeroize();
+        self.y.zeroize();
+    }
 }
 
 impl Affine {
@@ -258,6 +267,14 @@ pub struct Proj {
     pub z: Fe,
 }
 
+impl Zeroize for Proj {
+    fn zeroize(&mut self) {
+        self.x.zeroize();
+        self.y.zeroize();
+        self.z.zeroize();
+    }
+}
+
 impl Proj {
     pub const INF: Proj = Proj {
         x: Fe::ZERO,
@@ -305,6 +322,46 @@ impl Proj {
         }
     }
 
+    /// 2·self, complete: correct for every input, infinity included.
+    /// Renes–Costello–Batina algorithm 6 (8M + 3S + 2 mul by b). The comments
+    /// give limb bounds in tight values (see field.rs); a carry goes wherever
+    /// a sum would pass the bounds of `sub` or `mul`.
+    #[inline]
+    pub fn double(&self) -> Proj {
+        let (x, y, z) = (&self.x, &self.y, &self.z);
+        let t0 = x.sqr();
+        let t1 = y.sqr();
+        let t2 = z.sqr();
+        let t3 = x.mul(y).dbl(); // 2
+        let z3 = x.mul(z).dbl(); // 2
+        let y3 = t2.mul_small(B).sub(&z3).carry(); // 1
+        let x3 = y3.dbl(); // 2
+        let y3 = x3.add(&y3); // 3
+        let x3 = t1.sub(&y3); // 5
+        let y3 = t1.add(&y3); // 4
+        let y3 = x3.mul(&y3);
+        let x3 = x3.mul(&t3);
+        let t3 = t2.dbl(); // 2
+        let t2 = t2.add(&t3); // 3
+        let z3 = z3.mul_small(B).sub(&t2).sub(&t0).carry(); // 1
+        let t3 = z3.dbl();
+        let z3 = z3.add(&t3); // 3
+        let t3 = t0.dbl();
+        let t0 = t3.add(&t0); // 3
+        let t0 = t0.sub(&t2); // 7
+        let t0 = t0.mul(&z3);
+        let y3 = y3.add(&t0); // 2
+        let t0 = y.mul(z).dbl(); // 2
+        let z3 = t0.mul(&z3);
+        let x3 = x3.sub(&z3);
+        let z3 = t0.mul(&t1).dbl().dbl(); // 4
+        Proj {
+            x: x3.carry(),
+            y: y3.carry(),
+            z: z3.carry(),
+        }
+    }
+
     pub fn select(&self, b: &Proj, mask: u64) -> Proj {
         Proj {
             x: self.x.select(&b.x, mask),
@@ -315,11 +372,13 @@ impl Proj {
 
     /// The affine point (constant time). The point must not be infinity.
     pub fn to_affine(self) -> Affine {
-        let zi = self.z.invert();
-        Affine {
+        let mut zi = self.z.invert();
+        let a = Affine {
             x: self.x.mul(&zi).normalize(),
             y: self.y.mul(&zi).normalize(),
-        }
+        };
+        zi.zeroize();
+        a
     }
 }
 
@@ -355,31 +414,146 @@ fn ct_table() -> &'static CtTable {
     })
 }
 
+/// k·G in constant time as an affine point. The projective result and the
+/// temporaries of its inversion (functions of the secret) are produced inside
+/// one non-inlined call and scrubbed with it. k must not be zero.
+pub fn mul_gen_ct_affine(k: &Scalar) -> Affine {
+    let a = mul_gen_ct_affine_inner(k);
+    ct::scrub_stack();
+    a
+}
+
+#[inline(never)]
+fn mul_gen_ct_affine_inner(k: &Scalar) -> Affine {
+    let mut p = mul_gen_ct_inner(k);
+    let a = p.to_affine();
+    p.zeroize();
+    a
+}
+
+/// k·P in constant time as an affine point, scrubbed as
+/// [`mul_gen_ct_affine`] is. k·P must not be infinity.
+pub fn mul_ct_affine(point: &Affine, k: &Scalar) -> Affine {
+    let a = mul_ct_affine_inner(point, k);
+    ct::scrub_stack();
+    a
+}
+
+#[inline(never)]
+fn mul_ct_affine_inner(point: &Affine, k: &Scalar) -> Affine {
+    let mut p = mul_ct_inner(point, k);
+    let a = p.to_affine();
+    p.zeroize();
+    a
+}
+
 /// k·G in constant time: the table index, the sign and whether a digit is
 /// zero are all handled with masks; every table entry is read for every
-/// digit.
+/// digit. The caller should wipe the result once it has its affine form
+/// (its Z depends on k).
 pub fn mul_gen_ct(k: &Scalar) -> Proj {
+    let r = mul_gen_ct_inner(k);
+    ct::scrub_stack();
+    r
+}
+
+#[inline(never)]
+fn mul_gen_ct_inner(k: &Scalar) -> Proj {
     let table = ct_table();
     let mut acc = Proj::INF;
     let mut carry = 0u64;
+    let mut p = table[0][0];
+    let mut sum = Proj::INF;
     for (i, row) in table.iter().enumerate() {
         // bits ∈ [0, 2^W]; digit = bits − 2^W·carry ∈ [1 − 2^(W−1), 2^(W−1)].
         let bits = k.bits(CT_W * i, CT_W) + carry;
         carry = (bits + CT_ENTRIES as u64 - 1) >> CT_W;
         let digit = bits.wrapping_sub(carry << CT_W);
-        let neg = ct::bit_mask(digit >> 63);
-        let abs = (digit ^ neg).wrapping_sub(neg);
-        let mut p = row[0];
-        for (j, e) in row.iter().enumerate().skip(1) {
-            let m = ct::eq_mask(abs, j as u64 + 1);
-            p.x = p.x.select(&e.x, m);
-            p.y = p.y.select(&e.y, m);
-        }
-        p.y = p.y.select(&p.y.neg().carry(), neg);
-        let sum = acc.add_affine(&p);
+        let abs = select_entry(row, digit, &mut p);
+        sum = acc.add_affine(&p);
         acc = sum.select(&acc, ct::is_zero_mask(abs));
     }
     debug_assert_eq!(carry, 0);
+    p.zeroize();
+    sum.zeroize();
+    acc
+}
+
+/// Sets `out` to sign(digit)·row[|digit| − 1] (row[0] if the digit is 0)
+/// with masks only, reading every entry, and returns |digit|. `digit` is a
+/// two's-complement value in [−len, len].
+#[inline(always)]
+fn select_entry(row: &[Affine], digit: u64, out: &mut Affine) -> u64 {
+    let neg = ct::bit_mask(digit >> 63);
+    let abs = (digit ^ neg).wrapping_sub(neg);
+    *out = row[0];
+    for (j, e) in row.iter().enumerate().skip(1) {
+        let m = ct::eq_mask(abs, j as u64 + 1);
+        out.x = out.x.select(&e.x, m);
+        out.y = out.y.select(&e.y, m);
+    }
+    out.y = out.y.select(&out.y.neg().carry(), neg);
+    abs
+}
+
+// Constant-time variable-base multiplication (ECDH): signed base-2^5 digits,
+// a per-call table of P, 2P, ..., 16P, five complete doublings and one
+// complete addition per digit, from the top digit down.
+
+const VB_W: usize = 5;
+const VB_ENTRIES: usize = 1 << (VB_W - 1);
+const VB_WINDOWS: usize = 521usize.div_ceil(VB_W);
+// As for CT_W: the top window holds fewer than VB_W bits, so nothing carries
+// out of it.
+const _: () = assert!(521 % VB_W != 0);
+
+/// k·P in constant time in k. P is public, so its table is built in variable
+/// time; every later step (digit recoding, masked reads of the whole table,
+/// complete doubling and addition, the masked skip of a zero digit) runs the
+/// same instructions whatever k is. Intermediate sums may be infinity (as
+/// when a partial sum equals minus the entry added to it); the complete
+/// formulas give the right answer there without a branch. The caller should
+/// wipe the result once it has its affine form.
+pub fn mul_ct(point: &Affine, k: &Scalar) -> Proj {
+    let r = mul_ct_inner(point, k);
+    ct::scrub_stack();
+    r
+}
+
+#[inline(never)]
+fn mul_ct_inner(point: &Affine, k: &Scalar) -> Proj {
+    let base = Jac::from_affine(point);
+    let mut jac = [base; VB_ENTRIES];
+    for i in 1..VB_ENTRIES {
+        jac[i] = jac[i - 1].add(&base);
+    }
+    // d·P for d ≤ 16 < n is never infinity.
+    let table = batch_to_affine(&jac);
+
+    // Digits from the bottom up, as in `mul_gen_ct`; they are secret.
+    let mut digits = [0u64; VB_WINDOWS];
+    let mut carry = 0u64;
+    for (i, d) in digits.iter_mut().enumerate() {
+        let bits = k.bits(VB_W * i, VB_W) + carry;
+        carry = (bits + VB_ENTRIES as u64 - 1) >> VB_W;
+        *d = bits.wrapping_sub(carry << VB_W);
+    }
+    debug_assert_eq!(carry, 0);
+
+    let mut acc = Proj::INF;
+    let mut p = table[0];
+    let mut sum = Proj::INF;
+    for &digit in digits.iter().rev() {
+        for _ in 0..VB_W {
+            acc = acc.double();
+        }
+        let abs = select_entry(&table, digit, &mut p);
+        sum = acc.add_affine(&p);
+        acc = sum.select(&acc, ct::is_zero_mask(abs));
+    }
+    digits.zeroize();
+    p.zeroize();
+    sum.zeroize();
     acc
 }
 

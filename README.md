@@ -63,30 +63,49 @@ it is libsatp521d1's BIP 327 MuSig2, so a roster's aggregate key equals
 
 ## Pure-Rust backend (feature `pure`)
 
-`satp521d1::pure` is a second implementation of keys and Schnorr signatures
-written in Rust alone (`#![forbid(unsafe_code)]`, SHA-256 from `sha2`):
-`SecretKey`, `PublicKey` (66-byte compressed keys), `Keypair` and the
-crate's `Signature`. MuSig2, ECDH, tweaks and uncompressed keys stay
-C-only. It is off by default:
+`satp521d1::pure` is a second implementation of keys, Schnorr signatures,
+key tweaks and ECDH written in Rust alone (`#![forbid(unsafe_code)]`,
+SHA-256 and SHA-512 from `sha2`): `SecretKey`, `PublicKey` (66-byte
+compressed keys), `Keypair` and the crate's `Signature`, with the same
+`negate`, `add_tweak`, `mul_tweak` and `combine` as the C-backed types, and
+`pure::ecdh::SharedSecret`. MuSig2 and uncompressed keys stay C-only. It is
+off by default:
 
 ```toml
 satp521d1 = { version = "0.1", features = ["pure"] }
 ```
 
-It gives the same keys and signatures as the C backend and accepts and
-rejects the same signatures; `satp521d1/tests/pure.rs` checks the BIP
-vectors, thousands of random keys, messages and signature mutations against
-the C, and the field, scalar and half-GCD arithmetic against big integers.
-Verification uses the same 2D (half-GCD) method as the C, with the
-full-width check as fallback.
+It gives the same keys, signatures, tweaked keys and shared secrets as the C
+backend, and accepts and rejects the same signatures and tweaks;
+`satp521d1/tests/pure.rs` checks the BIP vectors, thousands of random keys,
+messages and signature mutations, every tweak function on random and edge
+tweaks (0, 1, n − 1, n and above, tweaks that give a zero key or infinity)
+and ECDH on random pairs against the C, and the field, scalar and half-GCD
+arithmetic against big integers. Verification uses the same 2D (half-GCD)
+method as the C, with the full-width check as fallback.
 
-Key derivation and signing are constant time by construction: a signed
-fixed-window multiplication of G whose every table entry is read for every
-digit, selected with masks, and complete addition formulas, so nothing
-branches on or indexes by a secret. No tool has verified this in the
-compiled code, and the compiler is free to undo it. Verification is
-variable time; it only sees public data. The first call builds tables of
+Key derivation, signing, secret-key tweaks and ECDH are constant time by
+construction: signed fixed-window multiplications (of G from fixed tables;
+of the peer's key for ECDH from a per-call table of its first 16 multiples)
+whose every table entry is read for every digit, selected with masks, and
+complete addition and doubling formulas, so nothing branches on or indexes
+by a secret. No tool has verified this in the compiled code, and the
+compiler is free to undo it. Verification and public-key tweaks are
+variable time; they only see public data. The first call builds tables of
 multiples of G (about 0.7 MB) once per process.
+
+Secrets are overwritten with zeros (through `zeroize`) once used, on error
+paths too: secret keys and scalars, signing nonces, the digit recoding,
+selected table entries, accumulator and projective result of the
+constant-time multiplications, the powers computed while inverting their Z,
+and the hash states and digests that took in a secret (`sha2` is built with
+its `zeroize` feature, which clears a hasher when it is dropped). After each
+constant-time multiplication the 16 KiB of stack below the caller is
+overwritten, to reach copies the compiler spilled there. What may survive:
+values held only in registers, copies the compiler makes in the caller's
+own frame or leaves behind when it moves a value (Rust gives no hook on a
+move), and the shared secret and keys the caller holds until they are
+dropped.
 
 On GitHub's runners, signing takes about the same time as the C, and
 verification about 1.3× as long; see [Benchmarks](#benchmarks).

@@ -18,6 +18,7 @@
 //! the ones named `*_vartime`.
 
 use super::ct;
+use zeroize::Zeroize;
 
 const M58: u64 = (1 << 58) - 1;
 const M57: u64 = (1 << 57) - 1;
@@ -45,6 +46,12 @@ const P: [u64; 9] = [M58, M58, M58, M58, M58, M58, M58, M58, M57];
 /// An element of GF(2^521 − 1).
 #[derive(Clone, Copy, Debug)]
 pub struct Fe(pub [u64; 9]);
+
+impl Zeroize for Fe {
+    fn zeroize(&mut self) {
+        self.0.zeroize();
+    }
+}
 
 #[inline(always)]
 fn m(a: u64, b: u64) -> u128 {
@@ -421,19 +428,24 @@ impl Fe {
 
     /// `x^(2^519 − 1)`, shared by the inverse and the square root.
     fn pow_2_519_minus_1(&self) -> Fe {
-        let r = self.pow_2k_minus_1();
+        let mut r = self.pow_2k_minus_1();
         // 519 = 512 + 4 + 2 + 1.
         let mut t = r[9]; // 2^512 − 1
         t = t.sqr_n(4).mul(&r[2]); // 2^516 − 1
         t = t.sqr_n(2).mul(&r[1]); // 2^518 − 1
         t = t.sqr().mul(&r[0]); // 2^519 − 1
+        // The powers of a secret (a projective Z) are secret too.
+        r.zeroize();
         t
     }
 
     /// `self^(p − 2)`: the inverse, or 0 for 0. Constant time.
     pub fn invert(&self) -> Fe {
         // p − 2 = 2^521 − 3 = (2^519 − 1)·4 + 1.
-        self.pow_2_519_minus_1().sqr_n(2).mul(self)
+        let mut t = self.pow_2_519_minus_1();
+        let r = t.sqr_n(2).mul(self);
+        t.zeroize();
+        r
     }
 
     /// `self^(2^519)`, a square root when one exists (p ≡ 3 mod 4, so the
