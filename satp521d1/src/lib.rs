@@ -24,6 +24,7 @@ use std::sync::OnceLock;
 use satp521d1_sys as ffi;
 use zeroize::Zeroize;
 
+pub mod compat;
 pub mod ecdh;
 pub mod musig;
 #[cfg(feature = "pure")]

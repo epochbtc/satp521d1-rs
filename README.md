@@ -10,7 +10,7 @@ p = 2^521 − 1: keys, Schnorr signatures, MuSig2 and ECDH, as specified in
 
 | Crate | What it is |
 | --- | --- |
-| `satp521d1` | Safe API: `SecretKey`, `PublicKey`, `Keypair`, `Signature`, `musig`, `ecdh` |
+| `satp521d1` | Safe API: `SecretKey`, `PublicKey`, `Keypair`, `Signature`, `musig`, `ecdh`; `compat` mirrors libp521-rs |
 | `satp521d1-sys` | FFI to [libsatp521d1](https://github.com/epochbtc/libsatp521d1), vendored and compiled with `cc` |
 | `cross-bench` | Benchmarks against [libp521-rs](https://github.com/darioAnongba/libp521-rs), [Roasbeef/libp521](https://github.com/Roasbeef/libp521) and BIP 340 |
 
@@ -41,6 +41,25 @@ The C library is vendored at the commit in
 `satp521d1-sys/depend/libsatp521d1/REVISION`. To update it, run
 `scripts/vendor-libsatp521d1.sh <checkout> <commit>`. CI checks that the
 vendored files match that commit.
+
+## libp521-rs compatibility (`compat`)
+
+`satp521d1::compat` has the API of
+[libp521-rs](https://github.com/darioAnongba/libp521-rs)'s crate root:
+`SigningKey`, `PublicKey`, `Verifier`, `Signature`, `Error`, and
+`musig2::{Roster, Reservation, Pending, Session}` with the same methods,
+arguments and error variants. Code written for libp521-rs moves over by
+changing its `use` lines; `tests/compat.rs` runs libp521-rs's own README and
+benchmark code that way. The values do not move over: these are satp521d1
+keys and signatures, not packed P-521 ones.
+
+Not covered: `PublicKey::{from_compressed, to_compressed}` (P-521's 67-byte
+SEC1 form) and the `hd`, `adaptor`, `batch` and `compact` modules.
+`prepare_verifier` exists but precomputes nothing, because satp521d1
+verification does not need a per-key table. A `Roster` needs two or more
+distinct keys, and signing checks every share, as in libp521-rs. Underneath
+it is libsatp521d1's BIP 327 MuSig2, so a roster's aggregate key equals
+`musig::KeyAggCache`'s for the same keys.
 
 ## Pure-Rust backend (feature `pure`)
 
