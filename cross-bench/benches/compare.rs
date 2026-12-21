@@ -71,6 +71,10 @@ fn satp521d1(c: &mut Criterion) {
             sig
         })
     });
+    let other_pk = other.public_key();
+    c.bench_function("ecdh/satp521d1", |b| {
+        b.iter(|| satp521d1::ecdh::SharedSecret::new(black_box(&other_pk), &sk).unwrap())
+    });
 }
 
 fn satp521d1_pure(c: &mut Criterion) {
@@ -112,6 +116,10 @@ fn satp521d1_pure(c: &mut Criterion) {
             pk.verify(&MSG, &Signature::from_bytes(black_box(&sig)))
                 .unwrap()
         })
+    });
+    let other_pk = SecretKey::from_bytes(&KEY_B).unwrap().public_key();
+    c.bench_function("ecdh/satp521d1-pure", |b| {
+        b.iter(|| satp521d1::pure::ecdh::SharedSecret::new(black_box(&other_pk), &sk).unwrap())
     });
 }
 

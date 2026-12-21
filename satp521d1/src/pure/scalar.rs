@@ -114,6 +114,7 @@ fn reduce_wide(w: &[u64; 18]) -> Scalar {
 }
 
 impl Scalar {
+    pub const ZERO: Scalar = Scalar([0; 9]);
     pub const ONE: Scalar = Scalar([1, 0, 0, 0, 0, 0, 0, 0, 0]);
 
     /// Parses 66 big-endian bytes. Returns the value mod n and a mask that

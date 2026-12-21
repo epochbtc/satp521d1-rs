@@ -17,6 +17,7 @@ OPS = [
     "schnorr/verify",
     "schnorr/parse+verify",
     "musig2/two-party-round",
+    "ecdh",
 ]
 LIBS = [
     ("satp521d1", "satp521d1 (C)"),

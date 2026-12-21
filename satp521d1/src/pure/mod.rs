@@ -1,17 +1,24 @@
-//! A pure-Rust implementation of satp521d1 keys and Schnorr signatures
-//! (feature `pure`).
+//! A pure-Rust implementation of satp521d1 keys, Schnorr signatures, key
+//! tweaks and ECDH (feature `pure`).
 //!
-//! It produces the same keys and signatures as the C-backed types at the
-//! crate root, and accepts and rejects exactly the same signatures. It covers
-//! key derivation, signing and verification only; MuSig2, ECDH and tweaks
-//! remain C-only.
+//! It produces the same keys, signatures, tweaked keys and shared secrets as
+//! the C-backed types at the crate root, and accepts and rejects exactly the
+//! same signatures and tweaks.
 //!
-//! Operations on secrets (public key derivation, signing) are written to run
-//! in constant time: fixed-window multiplication of G with masked table
-//! reads and complete addition formulas, no branches or table indexes that
-//! depend on secret data. That is by construction only; no tool has checked
-//! the compiled code. Verification is variable time, as it only handles
-//! public data.
+//! Operations on secrets (public key derivation, signing, secret-key tweaks,
+//! ECDH) are written to run in constant time: fixed-window multiplication
+//! with masked table reads and complete addition and doubling formulas, no
+//! branches or table indexes that depend on secret data. That is by
+//! construction only; no tool has checked the compiled code. Verification
+//! and public-key tweaks are variable time, as they only handle public data.
+//!
+//! Secret intermediates (scalars, nonces, the points and field elements of
+//! the constant-time multiplications, hash states and digests that absorbed
+//! a secret) are overwritten with zeros when they are no longer needed, on
+//! error paths too, and the stack the multiplications used is overwritten
+//! after they return. The compiler may still leave copies in registers, in
+//! stack slots of the caller's frame, or behind a move; Rust gives no way to
+//! reach those.
 //!
 //! ```
 //! use satp521d1::pure::{Keypair, SecretKey};
@@ -26,11 +33,12 @@
 
 use core::fmt;
 
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::{Error, PUBLIC_KEY_LEN, SECRET_KEY_LEN, SIGNATURE_LEN, Signature};
 
 mod ct;
+pub mod ecdh;
 mod field;
 mod group;
 mod hash;
@@ -92,11 +100,62 @@ impl SecretKey {
 
     /// The public key `sk·G`.
     pub fn public_key(&self) -> PublicKey {
-        let mut d = self.scalar();
-        let pk = PublicKey::from_point(group::mul_gen_ct(&d).to_affine());
-        d.zeroize();
-        pk
+        let d = Zeroizing::new(self.scalar());
+        PublicKey::from_point(mul_gen_affine(&d))
     }
+
+    /// `n − sk`.
+    pub fn negate(&self) -> Self {
+        let d = Zeroizing::new(self.scalar());
+        let neg = Zeroizing::new(d.neg());
+        Self(neg.to_bytes())
+    }
+
+    /// `sk + t mod n`. Fails if `t ≥ n` or the sum is zero.
+    pub fn add_tweak(&self, tweak: &[u8; SECRET_KEY_LEN]) -> Result<Self, Error> {
+        let (t, overflow) = Scalar::from_bytes(tweak);
+        let t = Zeroizing::new(t);
+        let d = Zeroizing::new(self.scalar());
+        let sum = Zeroizing::new(d.add(&t));
+        let bad = overflow | sum.is_zero_mask();
+        let bytes = Zeroizing::new(sum.to_bytes());
+        if bad != 0 {
+            return Err(Error::InvalidTweak);
+        }
+        Ok(Self(*bytes))
+    }
+
+    /// `sk · t mod n`. Fails if `t` is zero or `t ≥ n`.
+    pub fn mul_tweak(&self, tweak: &[u8; SECRET_KEY_LEN]) -> Result<Self, Error> {
+        let (t, overflow) = Scalar::from_bytes(tweak);
+        let t = Zeroizing::new(t);
+        let bad = overflow | t.is_zero_mask();
+        let d = Zeroizing::new(self.scalar());
+        let prod = Zeroizing::new(d.mul(&t));
+        let bytes = Zeroizing::new(prod.to_bytes());
+        if bad != 0 {
+            return Err(Error::InvalidTweak);
+        }
+        Ok(Self(*bytes))
+    }
+}
+
+/// k·G in constant time, as an affine point, with the projective
+/// intermediate wiped. k must not be zero.
+fn mul_gen_affine(k: &Scalar) -> Affine {
+    let mut p = group::mul_gen_ct(k);
+    let a = p.to_affine();
+    p.zeroize();
+    a
+}
+
+/// A tweak below n, or `InvalidTweak`.
+fn parse_tweak(tweak: &[u8; SECRET_KEY_LEN]) -> Result<Scalar, Error> {
+    let (t, overflow) = Scalar::from_bytes(tweak);
+    if overflow != 0 {
+        return Err(Error::InvalidTweak);
+    }
+    Ok(t)
 }
 
 impl Drop for SecretKey {
@@ -145,6 +204,48 @@ impl PublicKey {
     /// The 66-byte compressed encoding.
     pub fn to_bytes(&self) -> [u8; PUBLIC_KEY_LEN] {
         self.bytes
+    }
+
+    /// `−P`.
+    pub fn negate(&self) -> Self {
+        Self::from_point(self.point.neg())
+    }
+
+    /// `P + t·G`. Fails if `t ≥ n` or the sum is infinity. Variable time:
+    /// the key and the tweak are taken to be public, as in libsatp521d1.
+    pub fn add_tweak(&self, tweak: &[u8; SECRET_KEY_LEN]) -> Result<Self, Error> {
+        let t = parse_tweak(tweak)?;
+        group::ecmult_vartime(&[(self.point, Scalar::ONE)], &t)
+            .to_affine()
+            .map(Self::from_point)
+            .ok_or(Error::InvalidTweak)
+    }
+
+    /// `t·P`. Fails if `t` is zero or `t ≥ n`. Variable time, as
+    /// `add_tweak`.
+    pub fn mul_tweak(&self, tweak: &[u8; SECRET_KEY_LEN]) -> Result<Self, Error> {
+        let t = parse_tweak(tweak)?;
+        if t.is_zero_vartime() {
+            return Err(Error::InvalidTweak);
+        }
+        // t·P is never infinity: P has prime order n and 0 < t < n.
+        group::ecmult_vartime(&[(self.point, t)], &Scalar::ZERO)
+            .to_affine()
+            .map(Self::from_point)
+            .ok_or(Error::InvalidTweak)
+    }
+
+    /// The sum of several keys. Fails on an empty list or if the sum is
+    /// infinity. Variable time.
+    pub fn combine(keys: &[&PublicKey]) -> Result<Self, Error> {
+        if keys.is_empty() {
+            return Err(Error::InvalidPublicKey);
+        }
+        keys.iter()
+            .fold(Jac::INF, |acc, k| acc.add_affine(&k.point))
+            .to_affine()
+            .map(Self::from_point)
+            .ok_or(Error::InvalidPublicKey)
     }
 
     /// Verifies a Schnorr signature on a message of any length.
@@ -231,6 +332,26 @@ impl Keypair {
         self.pk
     }
 
+    /// Adds `t` to the secret key and `t·G` to the public key. Fails if
+    /// `t ≥ n` or the new key is zero.
+    pub fn add_tweak(&self, tweak: &[u8; SECRET_KEY_LEN]) -> Result<Self, Error> {
+        let (t, overflow) = Scalar::from_bytes(tweak);
+        let t = Zeroizing::new(t);
+        let mut out = Self {
+            sk: self.sk.add(&t),
+            sk_bytes: [0; SECRET_KEY_LEN],
+            pk: self.pk,
+        };
+        out.sk_bytes = out.sk.to_bytes();
+        // The result is public, as in libsatp521d1 (keypair_tweak_add
+        // declassifies it): sk + t = 0 exactly when pk + t·G is infinity.
+        if overflow | out.sk.is_zero_mask() != 0 {
+            return Err(Error::InvalidTweak);
+        }
+        out.pk = self.pk.add_tweak(tweak)?;
+        Ok(out)
+    }
+
     /// Signs a message of any length with 32 bytes of auxiliary randomness
     /// (bip-satp521d1-tapscript's default signing).
     pub fn sign_with_aux(&self, msg: &[u8], aux_rand: &[u8; 32]) -> Signature {
@@ -246,9 +367,11 @@ impl Keypair {
         // k = 1 in constant time and refuse at the end.
         let k_zero = k.is_zero_mask();
         k = k.select(&Scalar::ONE, k_zero);
-        let r = group::mul_gen_ct(&k).to_affine().encode();
+        let r = mul_gen_affine(&k).encode();
         let e = challenge(&r, pk, msg);
-        let s = k.add(&e.mul(&self.sk));
+        let mut esk = e.mul(&self.sk);
+        let s = k.add(&esk);
+        esk.zeroize();
         t.zeroize();
         nonce.zeroize();
         k.zeroize();

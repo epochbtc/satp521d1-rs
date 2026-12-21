@@ -633,3 +633,329 @@ fn half_gcd_bounds_and_relation() {
     assert!(found >= scaled(3000), "{found}");
     assert!(t::half_gcd(&[0; 66]).is_none());
 }
+
+// ------------------------------------------------------------- tweaks
+
+/// Tweaks worth trying against `sk`: the edges of the range, values with
+/// spare bits set, and the two that make a sum or product degenerate.
+fn edge_tweaks(sk: &[u8; 66], rng: &mut Rng) -> Vec<[u8; 66]> {
+    let nb = n();
+    let skb = big(sk);
+    let mut ts = vec![
+        [0u8; 66],
+        to66(&BigUint::from(1u8)),
+        to66(&BigUint::from(2u8)),
+        to66(&(&nb - 1u8)),
+        to66(&nb),
+        to66(&(&nb + 1u8)),
+        to66(&((BigUint::from(1u8) << 521) - 1u8)),
+        [0xff; 66],
+        // sk + t = 0, and sk + t = n − 1 + 1 wrapped.
+        to66(&(&nb - &skb)),
+        to66(&(&nb - &skb + 1u8)),
+        // A tweak equal to the key.
+        *sk,
+    ];
+    let mut top = rng.bytes::<66>();
+    top[0] = 0x02;
+    ts.push(top);
+    for _ in 0..4 {
+        ts.push(random_sk(rng));
+    }
+    ts
+}
+
+fn same<T: PartialEq + core::fmt::Debug>(
+    c: Result<T, satp521d1::Error>,
+    r: Result<T, satp521d1::Error>,
+    what: &str,
+) -> bool {
+    assert_eq!(c, r, "{what}");
+    c.is_ok()
+}
+
+#[test]
+fn tweaks_match_c() {
+    let mut rng = Rng(6);
+    let (mut ok, mut err) = (0, 0);
+    for i in 0..scaled(200) {
+        let skb = if i == 0 {
+            to66(&BigUint::from(1u8))
+        } else if i == 1 {
+            to66(&(n() - 1u8))
+        } else {
+            random_sk(&mut rng)
+        };
+        let sk_c = SecretKey::from_bytes(&skb).unwrap();
+        let sk_r = pure::SecretKey::from_bytes(&skb).unwrap();
+        let pk_c = sk_c.public_key();
+        let pk_r = sk_r.public_key();
+        let kp_c = Keypair::from_secret_key(&sk_c);
+        let kp_r = pure::Keypair::from_secret_key(&sk_r);
+
+        assert_eq!(
+            sk_r.negate().to_bytes(),
+            sk_c.negate().to_bytes(),
+            "{i}: sk negate"
+        );
+        assert_eq!(
+            pk_r.negate().to_bytes(),
+            pk_c.negate().to_bytes(),
+            "{i}: pk negate"
+        );
+        assert_eq!(sk_r.negate().public_key(), pk_r.negate());
+
+        for (j, t) in edge_tweaks(&skb, &mut rng).iter().enumerate() {
+            let what = format!("{i}/{j}");
+            let r = same(
+                sk_c.add_tweak(t).map(|k| k.to_bytes()),
+                sk_r.add_tweak(t).map(|k| k.to_bytes()),
+                &format!("{what}: sk add"),
+            );
+            same(
+                pk_c.add_tweak(t).map(|k| k.to_bytes()),
+                pk_r.add_tweak(t).map(|k| k.to_bytes()),
+                &format!("{what}: pk add"),
+            );
+            same(
+                kp_c.add_tweak(t)
+                    .map(|k| (k.secret_key().to_bytes(), k.public_key().to_bytes())),
+                kp_r.add_tweak(t)
+                    .map(|k| (k.secret_key().to_bytes(), k.public_key().to_bytes())),
+                &format!("{what}: keypair add"),
+            );
+            same(
+                sk_c.mul_tweak(t).map(|k| k.to_bytes()),
+                sk_r.mul_tweak(t).map(|k| k.to_bytes()),
+                &format!("{what}: sk mul"),
+            );
+            same(
+                pk_c.mul_tweak(t).map(|k| k.to_bytes()),
+                pk_r.mul_tweak(t).map(|k| k.to_bytes()),
+                &format!("{what}: pk mul"),
+            );
+            if r {
+                ok += 1;
+            } else {
+                err += 1;
+            }
+        }
+        // The tweak n − sk zeroes the key and sends the public key to
+        // infinity.
+        let zero = to66(&(n() - big(&skb)));
+        assert!(sk_r.add_tweak(&zero).is_err());
+        assert!(pk_r.add_tweak(&zero).is_err());
+        assert!(kp_r.add_tweak(&zero).is_err());
+    }
+    assert!(ok > 0 && err > 0);
+}
+
+#[test]
+fn combine_matches_c() {
+    let mut rng = Rng(7);
+    for i in 0..scaled(200) {
+        let count = 1 + rng.below(5);
+        let mut keys: Vec<[u8; 66]> = (0..count)
+            .map(|_| {
+                SecretKey::from_bytes(&random_sk(&mut rng))
+                    .unwrap()
+                    .public_key()
+                    .to_bytes()
+            })
+            .collect();
+        match i % 4 {
+            // A repeated key (the sum doubles it).
+            1 => keys.push(keys[0]),
+            // A key and its negation: infinity if they are the only two.
+            2 => {
+                let neg = PublicKey::from_bytes(&keys[0]).unwrap().negate();
+                keys.push(neg.to_bytes());
+                if i % 8 == 2 {
+                    keys.truncate(1);
+                    keys.push(neg.to_bytes());
+                }
+            }
+            _ => {}
+        }
+        let c: Vec<PublicKey> = keys
+            .iter()
+            .map(|k| PublicKey::from_bytes(k).unwrap())
+            .collect();
+        let r: Vec<pure::PublicKey> = keys
+            .iter()
+            .map(|k| pure::PublicKey::from_bytes(k).unwrap())
+            .collect();
+        same(
+            PublicKey::combine(&c.iter().collect::<Vec<_>>()).map(|k| k.to_bytes()),
+            pure::PublicKey::combine(&r.iter().collect::<Vec<_>>()).map(|k| k.to_bytes()),
+            &format!("{i}: combine of {}", keys.len()),
+        );
+    }
+    let p = pure::SecretKey::from_bytes(&random_sk(&mut rng))
+        .unwrap()
+        .public_key();
+    assert_eq!(
+        pure::PublicKey::combine(&[&p, &p.negate()]),
+        Err(satp521d1::Error::InvalidPublicKey)
+    );
+    assert_eq!(
+        pure::PublicKey::combine(&[]),
+        Err(satp521d1::Error::InvalidPublicKey)
+    );
+    assert_eq!(
+        PublicKey::combine(&[]),
+        Err(satp521d1::Error::InvalidPublicKey)
+    );
+}
+
+// --------------------------------------------------------------- ECDH
+
+/// Secret keys that stress the signed-digit recoding of the variable-base
+/// multiplication, then random ones.
+fn ecdh_scalars(rng: &mut Rng, random: usize) -> Vec<[u8; 66]> {
+    let nb = n();
+    let mut ks = vec![
+        BigUint::from(1u8),
+        BigUint::from(2u8),
+        BigUint::from(15u8),
+        BigUint::from(16u8),
+        BigUint::from(17u8),
+        BigUint::from(31u8),
+        BigUint::from(32u8),
+        BigUint::from(33u8),
+        &nb - 1u8,
+        &nb - 2u8,
+        &nb - 16u8,
+        &nb - 17u8,
+        (BigUint::from(1u8) << 520) + 1u8,
+        BigUint::from(1u8) << 520,
+        big(&[0x10; 65]),
+        big(&[0x0f; 65]),
+        big(&[0x84; 65]), // 10000100…: alternating digit signs in base 32
+        big(&[0xff; 65]),
+    ];
+    for _ in 0..random {
+        ks.push(big(&random_sk(rng)));
+    }
+    ks.into_iter().map(|k| to66(&(k % &nb))).collect()
+}
+
+#[test]
+fn ecdh_matches_c_and_is_symmetric() {
+    use satp521d1::ecdh::SharedSecret as CShared;
+    use satp521d1::pure::ecdh::SharedSecret as RShared;
+    let mut rng = Rng(8);
+    let others = ecdh_scalars(&mut rng, scaled(100));
+    let mut seen = std::collections::HashSet::new();
+    for (i, b) in others.iter().enumerate() {
+        let a = random_sk(&mut rng);
+        let (sa_c, sb_c) = (
+            SecretKey::from_bytes(&a).unwrap(),
+            SecretKey::from_bytes(b).unwrap(),
+        );
+        let (sa_r, sb_r) = (
+            pure::SecretKey::from_bytes(&a).unwrap(),
+            pure::SecretKey::from_bytes(b).unwrap(),
+        );
+        let (pa_r, pb_r) = (sa_r.public_key(), sb_r.public_key());
+        let c = CShared::new(&sa_c.public_key(), &sb_c).unwrap();
+        let r = RShared::new(&pa_r, &sb_r).unwrap();
+        assert_eq!(r.as_bytes(), c.as_bytes(), "{i}: pure and C");
+        let back = RShared::new(&pb_r, &sa_r).unwrap();
+        assert_eq!(back.as_bytes(), r.as_bytes(), "{i}: symmetry");
+        assert!(seen.insert(*r.as_bytes()), "{i}: repeated secret");
+    }
+    // The generator as the peer key: the secret hashes sk·G, the public key.
+    let g = pure::PublicKey::from_bytes(&t::generator()).unwrap();
+    let sk = pure::SecretKey::from_bytes(&random_sk(&mut rng)).unwrap();
+    let c = CShared::new(
+        &PublicKey::from_bytes(&t::generator()).unwrap(),
+        &SecretKey::from_bytes(sk.as_bytes()).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(RShared::new(&g, &sk).unwrap().as_bytes(), c.as_bytes());
+}
+
+#[test]
+fn constant_time_variable_base_matches_variable_time() {
+    let mut rng = Rng(9);
+    let points: Vec<[u8; 66]> = std::iter::once(t::generator())
+        .chain((0..4).map(|_| {
+            SecretKey::from_bytes(&random_sk(&mut rng))
+                .unwrap()
+                .public_key()
+                .to_bytes()
+        }))
+        .collect();
+    for (i, k) in ecdh_scalars(&mut rng, scaled(100)).iter().enumerate() {
+        let p = &points[i % points.len()];
+        let (ct, vt) = t::mul_ct_both(p, k);
+        assert_ne!(ct, [0; 66], "{i}");
+        assert_eq!(ct, vt, "{i}");
+    }
+}
+
+#[test]
+fn complete_doubling_matches_jacobian() {
+    let mut rng = Rng(10);
+    t::check_complete_double(&t::generator());
+    for _ in 0..scaled(200) {
+        let p = SecretKey::from_bytes(&random_sk(&mut rng))
+            .unwrap()
+            .public_key()
+            .to_bytes();
+        t::check_complete_double(&p);
+    }
+}
+
+// ------------------------------------------------------------- wiping
+
+#[test]
+fn zeroize_clears_field_elements_scalars_and_points() {
+    for seed in [1, 0x0123_4567_89ab_cdef, u64::MAX] {
+        let v = t::zeroized_values(seed);
+        assert_eq!(v.len(), 7 * 9);
+        assert!(v.iter().all(|&w| w == 0), "{v:x?}");
+    }
+}
+
+/// Bytes of `h` before and after its destructor runs.
+fn bytes_around_drop<H>(h: H) -> (Vec<u8>, Vec<u8>) {
+    let mut h = core::mem::ManuallyDrop::new(h);
+    let ptr = &mut *h as *mut H as *const u8;
+    let len = core::mem::size_of::<H>();
+    // SAFETY: `ptr` points at `len` initialized bytes owned by `h`, which
+    // stays allocated (ManuallyDrop) after `drop_in_place`; the bytes are
+    // only read as plain u8 and the value is never used again.
+    unsafe {
+        let before = core::slice::from_raw_parts(ptr, len).to_vec();
+        core::ptr::drop_in_place(&mut *h as *mut H);
+        let after = core::slice::from_raw_parts(ptr, len).to_vec();
+        (before, after)
+    }
+}
+
+fn has_run(bytes: &[u8], b: u8, len: usize) -> bool {
+    bytes.windows(len).any(|w| w.iter().all(|&x| x == b))
+}
+
+#[test]
+fn hashers_clear_their_state_on_drop() {
+    use sha2::{Digest, Sha256, Sha512};
+    // A full block (so the chaining state moves) then 40 bytes of 0xa5 that
+    // stay in the block buffer.
+    let secret = [0xa5u8; 64 + 40];
+    let mut h = Sha256::new();
+    h.update(secret);
+    let (before, after) = bytes_around_drop(h);
+    assert!(has_run(&before, 0xa5, 40), "the buffer holds the secret");
+    assert!(!has_run(&after, 0xa5, 8), "SHA-256 buffer cleared");
+    assert!(after.iter().all(|&b| b == 0), "SHA-256 state cleared");
+
+    let secret = [0xa5u8; 128 + 40];
+    let mut h = Sha512::new();
+    h.update(secret);
+    let (before, after) = bytes_around_drop(h);
+    assert!(has_run(&before, 0xa5, 40));
+    assert!(after.iter().all(|&b| b == 0), "SHA-512 state cleared");
+}
