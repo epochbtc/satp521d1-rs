@@ -104,7 +104,7 @@ pub fn nonce_gen(
     let sk = keypair.secret_key();
     let pk = keypair.public_key();
     // Wrapped at once so that Drop zeroes it on every path.
-    let mut sec = SecretNonce(ffi::satp521d1_musig_secnonce::new());
+    let mut sec = SecretNonce(ffi::satp521d1_musig_secnonce::new(), pk);
     let mut public = ffi::satp521d1_musig_pubnonce::new();
     // SAFETY: output buffers; a 66-byte random input the call clears; the
     // keypair's secret and public key; optional 32-byte message and cache.
@@ -129,8 +129,9 @@ pub fn nonce_gen(
 }
 
 /// A secret nonce. It is consumed by [`Session::partial_sign`] and cannot be
-/// copied, so it cannot be used twice.
-pub struct SecretNonce(ffi::satp521d1_musig_secnonce);
+/// copied, so it cannot be used twice. It remembers the public key it was
+/// drawn for, so that signing with another keypair is refused.
+pub struct SecretNonce(ffi::satp521d1_musig_secnonce, PublicKey);
 
 impl Drop for SecretNonce {
     fn drop(&mut self) {
@@ -260,13 +261,19 @@ impl Session {
         Ok(Self(s))
     }
 
-    /// Signs with this signer's secret nonce, which is consumed.
+    /// Signs with this signer's secret nonce, which is consumed even on
+    /// failure. The keypair must be the one the nonce was drawn for.
     pub fn partial_sign(
         &self,
         cache: &KeyAggCache,
         mut secnonce: SecretNonce,
         keypair: &Keypair,
     ) -> Result<PartialSignature, Error> {
+        // libsatp521d1 treats a mismatch as an illegal argument and aborts
+        // the process, so refuse it here. Dropping the nonce zeroes it.
+        if keypair.public_key() != secnonce.1 {
+            return Err(Error::InvalidSecretKey);
+        }
         let mut s = ffi::satp521d1_musig_partial_sig::new();
         // SAFETY: output buffer; the secret nonce, which the call zeroes;
         // valid keypair, cache and session.
@@ -310,6 +317,10 @@ impl Session {
     /// Combines the partial signatures into a Schnorr signature. It verifies
     /// under the aggregate key only if every partial signature was valid.
     pub fn aggregate(&self, sigs: &[&PartialSignature]) -> Result<Signature, Error> {
+        // An empty list is an illegal argument to libsatp521d1, which aborts.
+        if sigs.is_empty() {
+            return Err(Error::InvalidPartialSignature);
+        }
         let ptrs: Vec<*const ffi::satp521d1_musig_partial_sig> =
             sigs.iter().map(|s| &s.0 as *const _).collect();
         let mut out = [0u8; 132];
