@@ -26,6 +26,8 @@ use zeroize::Zeroize;
 
 pub mod ecdh;
 pub mod musig;
+#[cfg(feature = "pure")]
+pub mod pure;
 
 /// Length of a secret key or scalar.
 pub const SECRET_KEY_LEN: usize = 66;

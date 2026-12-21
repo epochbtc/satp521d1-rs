@@ -42,10 +42,48 @@ The C library is vendored at the commit in
 `scripts/vendor-libsatp521d1.sh <checkout> <commit>`. CI checks that the
 vendored files match that commit.
 
+## Pure-Rust backend (feature `pure`)
+
+`satp521d1::pure` is a second implementation of keys and Schnorr signatures
+written in Rust alone (`#![forbid(unsafe_code)]`, SHA-256 from `sha2`):
+`SecretKey`, `PublicKey` (66-byte compressed keys), `Keypair` and the
+crate's `Signature`. MuSig2, ECDH, tweaks and uncompressed keys stay
+C-only. It is off by default:
+
+```toml
+satp521d1 = { version = "0.1", features = ["pure"] }
+```
+
+It gives the same keys and signatures as the C backend and accepts and
+rejects the same signatures; `satp521d1/tests/pure.rs` checks the BIP
+vectors, thousands of random keys, messages and signature mutations against
+the C, and the field, scalar and half-GCD arithmetic against big integers.
+Verification uses the same 2D (half-GCD) method as the C, with the
+full-width check as fallback.
+
+Key derivation and signing are constant time by construction: a signed
+fixed-window multiplication of G whose every table entry is read for every
+digit, selected with masks, and complete addition formulas, so nothing
+branches on or indexes by a secret. No tool has verified this in the
+compiled code, and the compiler is free to undo it. Verification is
+variable time; it only sees public data. The first call builds tables of
+multiples of G (about 0.7 MB) once per process.
+
+Median µs per call on one desktop x86-64 core (cross-bench, same
+inputs):
+
+| Operation | C | pure Rust | libp521-rs |
+| --- | ---: | ---: | ---: |
+| keys/public-key | 75 | 65 | 158 |
+| schnorr/sign | 81 | 68 | — |
+| schnorr/sign+self-verify | 237 | 247 | 919 |
+| schnorr/verify | 156 | 196 | 768 |
+| schnorr/parse+verify | 154 | 213 | 765 |
+
 ## Test
 
 ```sh
-cargo test --release --workspace
+cargo test --release --workspace --all-features
 ```
 
 ## Benchmarks

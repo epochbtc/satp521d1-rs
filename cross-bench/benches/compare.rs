@@ -73,6 +73,48 @@ fn satp521d1(c: &mut Criterion) {
     });
 }
 
+fn satp521d1_pure(c: &mut Criterion) {
+    use satp521d1::Signature;
+    use satp521d1::pure::{Keypair, PublicKey, SecretKey};
+
+    let sk = SecretKey::from_bytes(&KEY_A).unwrap();
+    let kp = Keypair::from_secret_key(&sk);
+    let pk = kp.public_key();
+    let pk_bytes = pk.to_bytes();
+    let sig = kp.sign_with_aux(&MSG, &AUX).to_bytes();
+
+    c.bench_function("keys/public-key/satp521d1-pure", |b| {
+        b.iter(|| {
+            SecretKey::from_bytes(black_box(&KEY_A))
+                .unwrap()
+                .public_key()
+        })
+    });
+    c.bench_function("schnorr/sign/satp521d1-pure", |b| {
+        b.iter(|| kp.sign_with_aux(black_box(&MSG), &AUX))
+    });
+    c.bench_function("schnorr/sign+self-verify/satp521d1-pure", |b| {
+        b.iter(|| {
+            let s = kp.sign_with_aux(black_box(&MSG), &AUX);
+            pk.verify(&MSG, &s).unwrap();
+            s
+        })
+    });
+    c.bench_function("schnorr/verify/satp521d1-pure", |b| {
+        b.iter(|| {
+            pk.verify(&MSG, &Signature::from_bytes(black_box(&sig)))
+                .unwrap()
+        })
+    });
+    c.bench_function("schnorr/parse+verify/satp521d1-pure", |b| {
+        b.iter(|| {
+            let pk = PublicKey::from_bytes(black_box(&pk_bytes)).unwrap();
+            pk.verify(&MSG, &Signature::from_bytes(black_box(&sig)))
+                .unwrap()
+        })
+    });
+}
+
 fn p521_rs(c: &mut Criterion) {
     use p521_bitcoin::musig2::Roster;
     use p521_bitcoin::{PublicKey, SigningKey};
@@ -144,5 +186,5 @@ fn bip340(c: &mut Criterion) {
     });
 }
 
-criterion_group!(benches, satp521d1, p521_rs, bip340);
+criterion_group!(benches, satp521d1, satp521d1_pure, p521_rs, bip340);
 criterion_main!(benches);
