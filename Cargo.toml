@@ -1,0 +1,12 @@
+[workspace]
+resolver = "3"
+members = ["satp521d1-sys", "satp521d1", "cross-bench"]
+
+[workspace.package]
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/epochbtc/satp521d1-rs"
+rust-version = "1.88"
+
+[profile.bench]
+debug = false

@@ -1,0 +1,46 @@
+name: Cross-bench
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.x'
+          cache-dependency-path: cross-bench/go/go.sum
+      - name: Record runner and compilers
+        run: |
+          lscpu | grep -E 'Model name|^CPU\(s\)'
+          rustc -V
+          cc --version | head -1
+          go version
+      - name: Build
+        run: cargo bench --locked -p cross-bench --no-run
+      - name: Rust and C
+        run: |
+          cargo bench --locked -p cross-bench --bench compare -- \
+            --warm-up-time 1 --measurement-time 4 --sample-size 30
+      - name: Go
+        working-directory: cross-bench/go
+        run: go test -run '^$' -bench . -benchtime 2s -count 3 | tee "$RUNNER_TEMP/go.txt"
+      - name: Table
+        run: |
+          {
+            echo "## $(lscpu | sed -n 's/^Model name: *//p' | head -1) ($(uname -m))"
+            echo
+            scripts/compare.py target/criterion "$RUNNER_TEMP/go.txt"
+          } | tee -a "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,21 @@
+[package]
+name = "cross-bench"
+version = "0.0.0"
+description = "Benchmarks satp521d1 against libp521-rs (P-521), Roasbeef/libp521 (Go) and BIP 340"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+
+[dev-dependencies]
+satp521d1 = { path = "../satp521d1" }
+# libp521-rs (packed P-521 drafts, pure Rust). Draft 4 is its default API.
+p521-bitcoin = { git = "https://github.com/darioAnongba/libp521-rs", rev = "848db4d8d24c864ba2292ec0fdb5719a2724cb2d" }
+# BIP 340 baseline (libsecp256k1).
+secp256k1 = { version = "0.31", features = ["rand"] }
+criterion = { version = "0.7", default-features = false }
+
+[[bench]]
+name = "compare"
+harness = false
