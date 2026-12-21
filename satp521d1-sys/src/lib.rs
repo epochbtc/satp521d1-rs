@@ -15,8 +15,8 @@ pub struct satp521d1_context {
 }
 
 macro_rules! opaque {
-    ($(#[$m:meta])* $name:ident, $len:expr) => {
-        $(#[$m])*
+    ($name:ident, $len:expr, $doc:literal) => {
+        #[doc = $doc]
         #[repr(C)]
         #[derive(Clone, Copy)]
         pub struct $name {
@@ -36,22 +36,22 @@ macro_rules! opaque {
     };
 }
 
-opaque!(/// Parsed public key.
-    satp521d1_pubkey, 132);
-opaque!(/// Secret key with its public key.
-    satp521d1_keypair, 198);
-opaque!(/// MuSig2 key aggregation cache.
-    satp521d1_musig_keyagg_cache, 366);
-opaque!(/// MuSig2 secret nonce. Never copy or reuse one.
-    satp521d1_musig_secnonce, 268);
-opaque!(/// MuSig2 public nonce.
-    satp521d1_musig_pubnonce, 268);
-opaque!(/// MuSig2 aggregate nonce.
-    satp521d1_musig_aggnonce, 268);
-opaque!(/// MuSig2 signing session.
-    satp521d1_musig_session, 268);
-opaque!(/// MuSig2 partial signature.
-    satp521d1_musig_partial_sig, 70);
+opaque!(satp521d1_pubkey, 132, "Parsed public key.");
+opaque!(satp521d1_keypair, 198, "Secret key with its public key.");
+opaque!(
+    satp521d1_musig_keyagg_cache,
+    366,
+    "MuSig2 key aggregation cache."
+);
+opaque!(
+    satp521d1_musig_secnonce,
+    268,
+    "MuSig2 secret nonce. Never copy or reuse one."
+);
+opaque!(satp521d1_musig_pubnonce, 268, "MuSig2 public nonce.");
+opaque!(satp521d1_musig_aggnonce, 268, "MuSig2 aggregate nonce.");
+opaque!(satp521d1_musig_session, 268, "MuSig2 signing session.");
+opaque!(satp521d1_musig_partial_sig, 70, "MuSig2 partial signature.");
 
 pub const SATP521D1_FLAGS_TYPE_CONTEXT: c_uint = 1 << 0;
 pub const SATP521D1_FLAGS_TYPE_COMPRESSION: c_uint = 1 << 1;

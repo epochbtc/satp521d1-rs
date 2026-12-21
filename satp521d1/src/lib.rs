@@ -295,7 +295,8 @@ impl PublicKey {
     pub fn negate(&self) -> Self {
         let mut out = *self;
         // SAFETY: parsed key.
-        unsafe { ffi::satp521d1_ec_pubkey_negate(ctx(), &mut out.0) };
+        let ok = unsafe { ffi::satp521d1_ec_pubkey_negate(ctx(), &mut out.0) };
+        assert_eq!(ok, 1, "parsed key");
         out
     }
 
@@ -418,7 +419,8 @@ impl Keypair {
     pub fn secret_key(&self) -> SecretKey {
         let mut sk = SecretKey([0; SECRET_KEY_LEN]);
         // SAFETY: valid keypair and 66-byte output.
-        unsafe { ffi::satp521d1_keypair_sec(ctx(), sk.0.as_mut_ptr(), &self.0) };
+        let ok = unsafe { ffi::satp521d1_keypair_sec(ctx(), sk.0.as_mut_ptr(), &self.0) };
+        assert_eq!(ok, 1, "valid keypair");
         sk
     }
 
@@ -426,7 +428,8 @@ impl Keypair {
     pub fn public_key(&self) -> PublicKey {
         let mut pk = ffi::satp521d1_pubkey::new();
         // SAFETY: valid keypair and output buffer.
-        unsafe { ffi::satp521d1_keypair_pub(ctx(), &mut pk, &self.0) };
+        let ok = unsafe { ffi::satp521d1_keypair_pub(ctx(), &mut pk, &self.0) };
+        assert_eq!(ok, 1, "valid keypair");
         PublicKey(pk)
     }
 

@@ -63,7 +63,8 @@ impl KeyAggCache {
     pub fn agg_pk(&self) -> PublicKey {
         let mut pk = ffi::satp521d1_pubkey::new();
         // SAFETY: an initialized cache.
-        unsafe { ffi::satp521d1_musig_pubkey_get(ctx(), &mut pk, &self.0) };
+        let ok = unsafe { ffi::satp521d1_musig_pubkey_get(ctx(), &mut pk, &self.0) };
+        assert_eq!(ok, 1, "initialized keyagg cache");
         PublicKey(pk)
     }
 
@@ -152,7 +153,9 @@ impl PublicNonce {
     pub fn to_bytes(&self) -> [u8; 132] {
         let mut out = [0u8; 132];
         // SAFETY: 132-byte output and a parsed nonce.
-        unsafe { ffi::satp521d1_musig_pubnonce_serialize(ctx(), out.as_mut_ptr(), &self.0) };
+        let ok =
+            unsafe { ffi::satp521d1_musig_pubnonce_serialize(ctx(), out.as_mut_ptr(), &self.0) };
+        assert_eq!(ok, 1, "parsed public nonce");
         out
     }
 }
@@ -194,7 +197,9 @@ impl AggregatedNonce {
     pub fn to_bytes(&self) -> [u8; 132] {
         let mut out = [0u8; 132];
         // SAFETY: 132-byte output and a parsed nonce.
-        unsafe { ffi::satp521d1_musig_aggnonce_serialize(ctx(), out.as_mut_ptr(), &self.0) };
+        let ok =
+            unsafe { ffi::satp521d1_musig_aggnonce_serialize(ctx(), out.as_mut_ptr(), &self.0) };
+        assert_eq!(ok, 1, "parsed aggregate nonce");
         out
     }
 }
@@ -219,7 +224,9 @@ impl PartialSignature {
     pub fn to_bytes(&self) -> [u8; 66] {
         let mut out = [0u8; 66];
         // SAFETY: 66-byte output and a parsed partial signature.
-        unsafe { ffi::satp521d1_musig_partial_sig_serialize(ctx(), out.as_mut_ptr(), &self.0) };
+        let ok =
+            unsafe { ffi::satp521d1_musig_partial_sig_serialize(ctx(), out.as_mut_ptr(), &self.0) };
+        assert_eq!(ok, 1, "parsed partial signature");
         out
     }
 }
