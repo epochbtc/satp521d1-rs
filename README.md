@@ -141,45 +141,49 @@ scripts/compare.py target/criterion go.txt
 ### Results
 
 Median µs per call, from the Cross-bench run of
-[#2](https://github.com/epochbtc/satp521d1-rs/pull/2) (Rust stable, Go
-1.26). libp521-rs is at 848db4d (draft 4), Roasbeef/libp521 at a19d6d2
+`main` after [#7](https://github.com/epochbtc/satp521d1-rs/pull/7) (Rust
+1.100.1, Go 1.26). libp521-rs is at 848db4d (draft 4), Roasbeef/libp521 at a19d6d2
 (draft 6). "Prepared" is libp521-rs with its per-key table of public
 multiples (`prepare_verifier`). Signing in libp521-rs and in the Go library
 always verifies its own signature, so compare those with
 sign+self-verify. MuSig2 is two signers: both nonces, both partial
-signatures, aggregation and a final verification.
+signatures, aggregation and a final verification. ECDH is one shared
+secret from a secret key and a parsed public key; neither other library
+offers it.
 
 **AMD EPYC 7763 (x86-64)**
 
 | Operation | satp521d1 C | satp521d1 pure Rust | libp521-rs | libp521-rs prepared | Roasbeef/libp521 (Go) | BIP 340 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| keys/public-key | **75.9** | 78.0 | 197.6 | — | 240.3 | — |
-| schnorr/sign | 82.7 | **79.9** | — | — | — | — |
-| schnorr/sign+self-verify | **266.9** | 315.0 | 1103.5 | — | 1253.3 | — |
-| schnorr/verify | **184.0** | 234.2 | 895.3 | 405.1 | 814.8 | 37.8 |
-| schnorr/parse+verify | **199.0** | 256.8 | 921.4 | — | 863.7 | 42.7 |
-| musig2/two-party-round | **766.9** | — | 8470.6 | — | 15510.0 | — |
+| keys/public-key | **76.1** | 81.9 | 199.3 | — | 241.1 | — |
+| schnorr/sign | **82.6** | 83.7 | — | — | — | — |
+| schnorr/sign+self-verify | **267.0** | 318.1 | 1092.7 | — | 1253.3 | — |
+| schnorr/verify | **184.0** | 234.4 | 899.5 | 417.5 | 815.8 | 37.8 |
+| schnorr/parse+verify | **199.1** | 256.8 | 923.1 | — | 860.4 | 42.7 |
+| musig2/two-party-round | **768.8** | 905.9 | 8475.6 | — | 15434.8 | — |
+| ecdh | **266.0** | 441.6 | — | — | — | — |
 
 **Neoverse-N2 (arm64)**
 
 | Operation | satp521d1 C | satp521d1 pure Rust | libp521-rs | libp521-rs prepared | Roasbeef/libp521 (Go) | BIP 340 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| keys/public-key | **71.1** | 71.2 | 171.4 | — | 200.5 | — |
-| schnorr/sign | 75.5 | **75.2** | — | — | — | — |
-| schnorr/sign+self-verify | **237.0** | 281.9 | 953.4 | — | 1042.3 | — |
-| schnorr/verify | **160.1** | 207.2 | 774.4 | 343.6 | 664.4 | 32.2 |
-| schnorr/parse+verify | **175.1** | 226.0 | 788.0 | — | 692.6 | 36.7 |
-| musig2/two-party-round | **669.1** | — | 7333.1 | — | 12670.4 | — |
+| keys/public-key | **71.2** | 74.9 | 170.8 | — | 200.7 | — |
+| schnorr/sign | **75.5** | 75.5 | — | — | — | — |
+| schnorr/sign+self-verify | **234.6** | 282.6 | 954.0 | — | 1041.7 | — |
+| schnorr/verify | **159.0** | 205.8 | 776.0 | 342.5 | 665.0 | 32.2 |
+| schnorr/parse+verify | **172.6** | 224.8 | 789.4 | — | 692.0 | 36.6 |
+| musig2/two-party-round | **669.1** | 809.4 | 7361.7 | — | 12655.6 | — |
+| ecdh | **234.6** | 413.7 | — | — | — | — |
 
 Parse + verify as a multiple of BIP 340 (libsecp256k1 through
 rust-secp256k1) on the same runner:
 
 | | EPYC 7763 | Neoverse-N2 |
 | --- | ---: | ---: |
-| satp521d1 C | 4.67× | 4.78× |
-| satp521d1 pure Rust | 6.02× | 6.16× |
-| Roasbeef/libp521 (Go) | 20.25× | 18.90× |
-| libp521-rs | 21.61× | 21.50× |
+| satp521d1 C | 4.67× | 4.71× |
+| satp521d1 pure Rust | 6.02× | 6.13× |
+| Roasbeef/libp521 (Go) | 20.17× | 18.89× |
+| libp521-rs | 21.64× | 21.55× |
 
 Hosted runners are shared machines; repeated runs move by several percent.
 
