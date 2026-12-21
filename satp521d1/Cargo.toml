@@ -1,0 +1,22 @@
+[package]
+name = "satp521d1"
+version = "0.1.0"
+description = "Keys, Schnorr signatures, MuSig2 and ECDH on the satp521d1 curve"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+satp521d1-sys = { path = "../satp521d1-sys" }
+getrandom = "0.3"
+zeroize = "1.8"
+
+[dev-dependencies]
+criterion = { version = "0.7", default-features = false }
+hex = "0.4"
+
+[[bench]]
+name = "ops"
+harness = false

@@ -1,0 +1,15 @@
+[package]
+name = "satp521d1-sys"
+version = "0.1.0"
+description = "FFI bindings to libsatp521d1, the satp521d1 curve library in C"
+links = "satp521d1"
+build = "build.rs"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+include = ["src/**", "build.rs", "depend/**", "Cargo.toml"]
+
+[build-dependencies]
+cc = "1.2"
