@@ -209,3 +209,16 @@ pub fn zeroized_values(seed: u64) -> Vec<u64> {
     out.extend(p.z.0);
     out
 }
+
+/// A secret nonce for `pk` whose scalars are zero, as after use.
+pub fn used_secnonce(pk: &PublicKey) -> super::musig::SecretNonce {
+    super::musig::SecretNonce::zeroed(*pk)
+}
+
+/// Whether `wipe` (what drop and `partial_sign` call) leaves both scalars
+/// of a fresh nonce zero, which they were not before.
+pub fn secnonce_wipe_clears(mut nonce: super::musig::SecretNonce) -> bool {
+    let before = nonce.scalars().iter().all(|k| !k.is_zero_vartime());
+    nonce.wipe();
+    before && nonce.scalars().iter().all(|k| k.is_zero_vartime())
+}

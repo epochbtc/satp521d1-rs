@@ -72,3 +72,20 @@ macro_rules! tag {
 tag!(aux, "aux");
 tag!(nonce, "nonce");
 tag!(challenge, "challenge");
+tag!(keyagg_coef, "KeyAgg coefficient");
+tag!(musig_aux, "MuSig/aux");
+tag!(musig_nonce, "MuSig/nonce");
+tag!(musig_noncecoef, "MuSig/noncecoef");
+
+/// The BIP 340 tagged SHA-256 with tag "SATP521D1/<tag>" of the
+/// concatenation of `pieces`. Only used on public data.
+pub fn tagged_sha256(tag: &str, pieces: &[&[u8]]) -> [u8; 32] {
+    let t = Sha256::digest(format!("SATP521D1/{tag}").as_bytes());
+    let mut h = Sha256::new();
+    h.update(t);
+    h.update(t);
+    for p in pieces {
+        h.update(p);
+    }
+    h.finalize().into()
+}

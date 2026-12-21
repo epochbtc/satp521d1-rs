@@ -128,6 +128,45 @@ pub fn nonce_gen(
     Ok((sec, PublicNonce(public)))
 }
 
+/// `satp521d1_musig_nonce_gen` with every input exposed and a caller-chosen
+/// `session_secrand`, for tests that compare nonces byte for byte with
+/// another implementation. Reusing a `session_secrand` reuses the nonce:
+/// never call this outside tests.
+#[doc(hidden)]
+pub fn nonce_gen_with_secrand(
+    session_secrand: &[u8; 66],
+    seckey: Option<&crate::SecretKey>,
+    pubkey: &PublicKey,
+    msg: Option<&[u8; 32]>,
+    cache: Option<&KeyAggCache>,
+    extra_input: Option<&[u8; 32]>,
+) -> Result<(SecretNonce, PublicNonce), Error> {
+    let mut secrand = *session_secrand;
+    let mut sec = SecretNonce(ffi::satp521d1_musig_secnonce::new(), *pubkey);
+    let mut public = ffi::satp521d1_musig_pubnonce::new();
+    // SAFETY: output buffers; a 66-byte input the call may clear; optional
+    // 66-byte secret key, 32-byte message, initialized cache and 32-byte
+    // extra input, each NULL when absent; a parsed public key.
+    let ok = unsafe {
+        ffi::satp521d1_musig_nonce_gen(
+            ctx(),
+            &mut sec.0,
+            &mut public,
+            secrand.as_mut_ptr(),
+            seckey.map_or(core::ptr::null(), |k| k.as_bytes().as_ptr()),
+            &pubkey.0,
+            msg.map_or(core::ptr::null(), |m| m.as_ptr()),
+            cache.map_or(core::ptr::null(), |c| &c.0 as *const _),
+            extra_input.map_or(core::ptr::null(), |e| e.as_ptr()),
+        )
+    };
+    secrand.zeroize();
+    if ok != 1 {
+        return Err(Error::Failed);
+    }
+    Ok((sec, PublicNonce(public)))
+}
+
 /// A secret nonce. It is consumed by [`Session::partial_sign`] and cannot be
 /// copied, so it cannot be used twice. It remembers the public key it was
 /// drawn for, so that signing with another keypair is refused.

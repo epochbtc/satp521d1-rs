@@ -1,12 +1,13 @@
 //! A pure-Rust implementation of satp521d1 keys, Schnorr signatures, key
-//! tweaks and ECDH (feature `pure`).
+//! tweaks, ECDH and MuSig2 (feature `pure`).
 //!
-//! It produces the same keys, signatures, tweaked keys and shared secrets as
-//! the C-backed types at the crate root, and accepts and rejects exactly the
-//! same signatures and tweaks.
+//! It produces the same keys, signatures, tweaked keys, shared secrets and
+//! MuSig2 nonces and partial signatures as the C-backed types at the crate
+//! root, and accepts and rejects exactly the same signatures, tweaks and
+//! encodings.
 //!
 //! Operations on secrets (public key derivation, signing, secret-key tweaks,
-//! ECDH) are written to run in constant time: fixed-window multiplication
+//! ECDH, MuSig2 nonce generation and partial signing) are written to run in constant time: fixed-window multiplication
 //! with masked table reads and complete addition and doubling formulas, no
 //! branches or table indexes that depend on secret data. That is by
 //! construction only; no tool has checked the compiled code. Verification
@@ -42,6 +43,7 @@ pub mod ecdh;
 mod field;
 mod group;
 mod hash;
+pub mod musig;
 mod scalar;
 #[doc(hidden)]
 pub mod testing;
