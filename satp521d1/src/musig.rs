@@ -88,33 +88,44 @@ impl KeyAggCache {
         keypair: &Keypair,
         msg: Option<&[u8; 32]>,
     ) -> Result<(SecretNonce, PublicNonce), Error> {
-        let mut secrand = random::<66>()?;
-        let sk = keypair.secret_key();
-        let pk = keypair.public_key();
-        // Wrapped at once so that Drop zeroes it on every path.
-        let mut sec = SecretNonce(ffi::satp521d1_musig_secnonce::new());
-        let mut public = ffi::satp521d1_musig_pubnonce::new();
-        // SAFETY: output buffers; a 66-byte random input the call clears; the
-        // keypair's secret and public key; optional 32-byte message.
-        let ok = unsafe {
-            ffi::satp521d1_musig_nonce_gen(
-                ctx(),
-                &mut sec.0,
-                &mut public,
-                secrand.as_mut_ptr(),
-                sk.as_bytes().as_ptr(),
-                &pk.0,
-                msg.map_or(core::ptr::null(), |m| m.as_ptr()),
-                &self.0,
-                core::ptr::null(),
-            )
-        };
-        secrand.zeroize();
-        if ok != 1 {
-            return Err(Error::Failed);
-        }
-        Ok((sec, PublicNonce(public)))
+        nonce_gen(keypair, Some(self), msg)
     }
+}
+
+/// Draws a nonce pair for `keypair` with fresh randomness, before the key set
+/// is known if `cache` is `None`. Pass the key set and the message when they
+/// are known, for extra protection against nonce reuse.
+pub fn nonce_gen(
+    keypair: &Keypair,
+    cache: Option<&KeyAggCache>,
+    msg: Option<&[u8; 32]>,
+) -> Result<(SecretNonce, PublicNonce), Error> {
+    let mut secrand = random::<66>()?;
+    let sk = keypair.secret_key();
+    let pk = keypair.public_key();
+    // Wrapped at once so that Drop zeroes it on every path.
+    let mut sec = SecretNonce(ffi::satp521d1_musig_secnonce::new());
+    let mut public = ffi::satp521d1_musig_pubnonce::new();
+    // SAFETY: output buffers; a 66-byte random input the call clears; the
+    // keypair's secret and public key; optional 32-byte message and cache.
+    let ok = unsafe {
+        ffi::satp521d1_musig_nonce_gen(
+            ctx(),
+            &mut sec.0,
+            &mut public,
+            secrand.as_mut_ptr(),
+            sk.as_bytes().as_ptr(),
+            &pk.0,
+            msg.map_or(core::ptr::null(), |m| m.as_ptr()),
+            cache.map_or(core::ptr::null(), |c| &c.0 as *const _),
+            core::ptr::null(),
+        )
+    };
+    secrand.zeroize();
+    if ok != 1 {
+        return Err(Error::Failed);
+    }
+    Ok((sec, PublicNonce(public)))
 }
 
 /// A secret nonce. It is consumed by [`Session::partial_sign`] and cannot be
