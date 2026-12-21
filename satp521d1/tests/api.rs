@@ -204,3 +204,33 @@ fn musig_missing_share_fails() {
     let sig = session.aggregate(&[&part]).unwrap();
     assert!(cache.agg_pk().verify(&msg, &sig).is_err());
 }
+
+// Both cases reach an illegal-argument check in libsatp521d1, whose default
+// handler aborts the process; the wrapper must refuse them first.
+#[test]
+fn musig_partial_sign_with_another_keypair_is_refused() {
+    let (a, b) = (Keypair::generate().unwrap(), Keypair::generate().unwrap());
+    let cache = KeyAggCache::new(&[a.public_key(), b.public_key()]).unwrap();
+    let msg = [3; 32];
+    let (sa, pa) = cache.nonce_gen(&a, Some(&msg)).unwrap();
+    let (sb, pb) = cache.nonce_gen(&b, Some(&msg)).unwrap();
+    let session = Session::new(&cache, &AggregatedNonce::new(&[&pa, &pb]).unwrap(), &msg).unwrap();
+    assert_eq!(
+        session.partial_sign(&cache, sa, &b).err(),
+        Some(Error::InvalidSecretKey)
+    );
+    // The right keypair still works with its own nonce.
+    session.partial_sign(&cache, sb, &b).unwrap();
+}
+
+#[test]
+fn musig_aggregate_of_no_shares_is_refused() {
+    let a = Keypair::generate().unwrap();
+    let cache = KeyAggCache::new(&[a.public_key()]).unwrap();
+    let (_, pa) = cache.nonce_gen(&a, None).unwrap();
+    let session = Session::new(&cache, &AggregatedNonce::new(&[&pa]).unwrap(), &[0; 32]).unwrap();
+    assert_eq!(
+        session.aggregate(&[]).err(),
+        Some(Error::InvalidPartialSignature)
+    );
+}
