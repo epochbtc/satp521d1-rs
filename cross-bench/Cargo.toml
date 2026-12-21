@@ -9,7 +9,7 @@ publish = false
 [dependencies]
 
 [dev-dependencies]
-satp521d1 = { path = "../satp521d1" }
+satp521d1 = { path = "../satp521d1", features = ["pure"] }
 # libp521-rs (packed P-521 drafts, pure Rust). Draft 4 is its default API.
 p521-bitcoin = { git = "https://github.com/darioAnongba/libp521-rs", rev = "848db4d8d24c864ba2292ec0fdb5719a2724cb2d" }
 # BIP 340 baseline (libsecp256k1).
