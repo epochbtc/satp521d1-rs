@@ -414,6 +414,39 @@ fn ct_table() -> &'static CtTable {
     })
 }
 
+/// k·G in constant time as an affine point. The projective result and the
+/// temporaries of its inversion (functions of the secret) are produced inside
+/// one non-inlined call and scrubbed with it. k must not be zero.
+pub fn mul_gen_ct_affine(k: &Scalar) -> Affine {
+    let a = mul_gen_ct_affine_inner(k);
+    ct::scrub_stack();
+    a
+}
+
+#[inline(never)]
+fn mul_gen_ct_affine_inner(k: &Scalar) -> Affine {
+    let mut p = mul_gen_ct_inner(k);
+    let a = p.to_affine();
+    p.zeroize();
+    a
+}
+
+/// k·P in constant time as an affine point, scrubbed as
+/// [`mul_gen_ct_affine`] is. k·P must not be infinity.
+pub fn mul_ct_affine(point: &Affine, k: &Scalar) -> Affine {
+    let a = mul_ct_affine_inner(point, k);
+    ct::scrub_stack();
+    a
+}
+
+#[inline(never)]
+fn mul_ct_affine_inner(point: &Affine, k: &Scalar) -> Affine {
+    let mut p = mul_ct_inner(point, k);
+    let a = p.to_affine();
+    p.zeroize();
+    a
+}
+
 /// k·G in constant time: the table index, the sign and whether a digit is
 /// zero are all handled with masks; every table entry is read for every
 /// digit. The caller should wipe the result once it has its affine form

@@ -15,10 +15,8 @@ impl SharedSecret {
     /// the C-backed API.
     pub fn new(point: &PublicKey, sk: &SecretKey) -> Result<Self, Error> {
         let d = Zeroizing::new(sk.scalar());
-        let mut q = group::mul_ct(&point.point, &d);
         // sk·P is not infinity: P has prime order n and 0 < sk < n.
-        let mut a = q.to_affine();
-        q.zeroize();
+        let mut a = group::mul_ct_affine(&point.point, &d);
         let comp = Zeroizing::new(a.encode());
         a.zeroize();
         Ok(Self(hash::sha512(&comp[..])))

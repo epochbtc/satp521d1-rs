@@ -143,10 +143,7 @@ impl SecretKey {
 /// k·G in constant time, as an affine point, with the projective
 /// intermediate wiped. k must not be zero.
 fn mul_gen_affine(k: &Scalar) -> Affine {
-    let mut p = group::mul_gen_ct(k);
-    let a = p.to_affine();
-    p.zeroize();
-    a
+    group::mul_gen_ct_affine(k)
 }
 
 /// A tweak below n, or `InvalidTweak`.
